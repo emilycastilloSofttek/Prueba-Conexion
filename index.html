@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Secrets de un repo (prueba)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 860px; padding: 0 1rem; color: #1f2937; }
+    h1 { font-size: 1.35rem; margin-bottom: .25rem; }
+    p.hint { color: #6b7280; font-size: .9rem; margin-top: 0; }
+    form { display: grid; gap: .6rem; grid-template-columns: 1fr 1fr; margin: 1rem 0; }
+    form .full { grid-column: 1 / -1; }
+    label { font-size: .85rem; display: grid; gap: .25rem; }
+    input { padding: .5rem; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+    button { padding: .5rem 1rem; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; font: inherit; justify-self: start; }
+    button:disabled { opacity: .5; cursor: default; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: .92rem; }
+    th, td { text-align: left; padding: .5rem; border-bottom: 1px solid #e5e7eb; }
+    th { background: #f9fafb; }
+    code { font-family: ui-monospace, monospace; }
+    #status { margin-top: 1rem; font-size: .9rem; }
+    #status.error { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <h1>Secrets de un repo (prueba)</h1>
+  <p class="hint">
+    Lista los secrets de Actions de un repositorio de GitHub. GitHub nunca devuelve el
+    <strong>valor</strong> de un secret, solo su nombre y fechas. El token se usa en memoria y no se guarda.
+  </p>
+
+  <form id="form">
+    <label>Owner (usuario u organización)
+      <input id="owner" required placeholder="emilycastilloSofttek" />
+    </label>
+    <label>Repositorio
+      <input id="repo" required placeholder="Prueba-Conexion" />
+    </label>
+    <label class="full">Token (fine-grained, con permiso Secrets: Read)
+      <input id="token" type="password" required autocomplete="off" placeholder="github_pat_..." />
+    </label>
+    <button type="submit" id="submit">Cargar secrets</button>
+  </form>
+
+  <div id="status"></div>
+  <table id="table" hidden>
+    <thead>
+      <tr><th>Nombre</th><th>Creado</th><th>Actualizado</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    const form = document.getElementById('form');
+    const statusEl = document.getElementById('status');
+    const table = document.getElementById('table');
+    const rows = document.getElementById('rows');
+    const submit = document.getElementById('submit');
+
+    function setStatus(text, isError = false) {
+      statusEl.textContent = text;
+      statusEl.className = isError ? 'error' : '';
+    }
+
+    function formatDate(iso) {
+      return iso ? new Date(iso).toLocaleString() : '-';
+    }
+
+    async function fetchSecrets(owner, repo, token) {
+      const secrets = [];
+      let url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/secrets?per_page=100`;
+      while (url) {
+        const res = await fetch(url, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+          },
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(`GitHub respondió ${res.status}: ${body.message ?? res.statusText}`);
+        }
+        const data = await res.json();
+        secrets.push(...data.secrets);
+        // Pagination via the Link header (rel="next").
+        const link = res.headers.get('Link') || '';
+        const next = link.split(',').find((part) => part.includes('rel="next"'));
+        url = next ? next.slice(next.indexOf('<') + 1, next.indexOf('>')) : null;
+      }
+      return secrets;
+    }
+
+    function renderRows(secrets) {
+      rows.replaceChildren();
+      for (const s of secrets) {
+        const tr = document.createElement('tr');
+        const name = document.createElement('td');
+        const code = document.createElement('code');
+        code.textContent = s.name;
+        name.appendChild(code);
+        const created = document.createElement('td');
+        created.textContent = formatDate(s.created_at);
+        const updated = document.createElement('td');
+        updated.textContent = formatDate(s.updated_at);
+        tr.append(name, created, updated);
+        rows.appendChild(tr);
+      }
+      table.hidden = secrets.length === 0;
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const owner = document.getElementById('owner').value.trim();
+      const repo = document.getElementById('repo').value.trim();
+      const token = document.getElementById('token').value.trim();
+
+      submit.disabled = true;
+      table.hidden = true;
+      setStatus('Cargando…');
+      try {
+        const secrets = await fetchSecrets(owner, repo, token);
+        renderRows(secrets);
+        setStatus(
+          secrets.length
+            ? `${secrets.length} secret(s) en ${owner}/${repo}`
+            : `${owner}/${repo} no tiene secrets de Actions.`
+        );
+      } catch (err) {
+        setStatus(err.message, true);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

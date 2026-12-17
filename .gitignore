@@ -1,0 +1,3 @@
+# Ignore clones of test repositories placed in this folder.
+
+!.gitignore
